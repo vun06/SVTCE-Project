@@ -1,7 +1,7 @@
 import serial
 import time
 
-PORT = "/dev/ttyUSB0"
+PORT = "/dev/ttyUSB0"   # change to "/dev/ttyACM0" if needed
 BAUD = 57600
 
 ser = serial.Serial(PORT, BAUD, timeout=1)
@@ -14,7 +14,6 @@ def signed_16(value):
     return [(value >> 8) & 255, value & 255]
 
 def drive_direct(left, right):
-    # Command 145: right wheel first, then left wheel
     rb = signed_16(right)
     lb = signed_16(left)
     ser.write(bytes([145] + rb + lb))
@@ -23,25 +22,77 @@ def stop():
     drive_direct(0, 0)
     time.sleep(0.2)
 
-def forward(speed, seconds):
-    drive_direct(speed, speed)
-    time.sleep(seconds)
+def read_sensor(packet_id):
+    ser.write(bytes([142, packet_id]))
+    data = ser.read(1)
+    if len(data) == 0:
+        return None
+    return data[0]
+
+def avoid_if_needed():
+    bumps = read_sensor(7)   # bump sensors
+    wall = read_sensor(8)    # wall sensor
+    ir = read_sensor(10)     # IR receiver
+
+    print("bumps:", bumps, "wall:", wall, "ir:", ir)
+
+    # Bump detected
+    if bumps is not None and bumps & 0b00000011:
+        stop()
+
+        # back up
+        drive_direct(-120, -120)
+        time.sleep(0.8)
+        stop()
+
+        # turn away
+        drive_direct(120, -120)
+        time.sleep(0.8)
+        stop()
+
+        return True
+
+    # Wall detected
+    if wall == 1:
+        # curve away from wall
+        drive_direct(80, 160)
+        time.sleep(0.3)
+        return True
+
+    # IR signal detected
+    if ir is not None and ir != 0 and ir != 255:
+        stop()
+        drive_direct(100, -100)
+        time.sleep(0.6)
+        stop()
+        return True
+
+    return False
+
+def move_for(left_speed, right_speed, seconds):
+    start = time.time()
+
+    while time.time() - start < seconds:
+        avoided = avoid_if_needed()
+
+        if not avoided:
+            drive_direct(left_speed, right_speed)
+
+        time.sleep(0.05)
+
     stop()
+
+def forward(speed, seconds):
+    move_for(speed, speed, seconds)
 
 def backward(speed, seconds):
-    drive_direct(-speed, -speed)
-    time.sleep(seconds)
-    stop()
+    move_for(-speed, -speed, seconds)
 
 def turn_left(speed, seconds):
-    drive_direct(-speed, speed)
-    time.sleep(seconds)
-    stop()
+    move_for(-speed, speed, seconds)
 
 def turn_right(speed, seconds):
-    drive_direct(speed, -speed)
-    time.sleep(seconds)
-    stop()
+    move_for(speed, -speed, seconds)
 
 # Start robot
 ser.write(bytes([128]))  # Start
@@ -50,20 +101,20 @@ ser.write(bytes([132]))  # Full mode
 time.sleep(0.1)
 
 try:
-    # Adjust these times for your tape path
-    forward(150, 2.0)      # blue
-    turn_left(100, 0.75)   # turn to red
+    # Timed tape path + obstacle avoidance
+    forward(150, 2.0)
+    turn_left(100, 0.75)
 
-    forward(150, 1.4)      # red
-    turn_right(100, 0.75)  # turn to yellow
+    forward(150, 1.4)
+    turn_right(100, 0.75)
 
-    forward(150, 1.2)      # yellow
-    turn_left(100, 0.75)   # turn to purple
+    forward(150, 1.2)
+    turn_left(100, 0.75)
 
-    forward(150, 1.4)      # purple
-    turn_right(100, 0.75)  # turn to green
+    forward(150, 1.4)
+    turn_right(100, 0.75)
 
-    forward(150, 1.5)      # green
+    forward(150, 1.5)
 
 finally:
     stop()
