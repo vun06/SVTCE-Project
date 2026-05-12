@@ -2,16 +2,24 @@ import serial
 import time
 import curses
 
-PORT = "/dev/ttyUSB0"   # or "/dev/ttyACM0"
+PORT = "/dev/ttyUSB0"   # change to "/dev/ttyACM0" if needed
 BAUD = 57600
 
-SPEED = 150
-TURN_SPEED = 120
+MAX_SPEED = 260
+ACCEL = 18              # higher = faster acceleration
+DECEL = 30              # higher = faster stopping
+LOOP_TIME = 0.04
+
+target_left = 0
+target_right = 0
+current_left = 0
+current_right = 0
 
 ser = serial.Serial(PORT, BAUD, timeout=1)
 time.sleep(1)
 
 def signed_16(value):
+    value = int(max(min(value, 500), -500))
     if value < 0:
         value = 65536 + value
     return [(value >> 8) & 255, value & 255]
@@ -21,24 +29,40 @@ def drive_direct(left, right):
     lb = signed_16(left)
     ser.write(bytes([145] + rb + lb))
 
-def stop():
-    drive_direct(0, 0)
+def ramp(current, target):
+    step = ACCEL if abs(target) > abs(current) else DECEL
+
+    if current < target:
+        return min(current + step, target)
+    elif current > target:
+        return max(current - step, target)
+    return current
 
 def main(screen):
+    global target_left, target_right, current_left, current_right
+
     curses.curs_set(0)
     screen.nodelay(True)
     screen.keypad(True)
 
-    # Start robot
+    # Start iRobot
     ser.write(bytes([128]))
     time.sleep(0.1)
     ser.write(bytes([132]))
     time.sleep(0.1)
 
-    last_key_time = time.time()
+    screen.addstr(0, 0, "Smooth iRobot Keyboard Drive")
+    screen.addstr(2, 0, "Hold keys:")
+    screen.addstr(3, 0, "UP             = forward")
+    screen.addstr(4, 0, "DOWN           = backward")
+    screen.addstr(5, 0, "LEFT / RIGHT   = spin turn")
+    screen.addstr(6, 0, "UP + RIGHT     = forward curve right")
+    screen.addstr(7, 0, "UP + LEFT      = forward curve left")
+    screen.addstr(8, 0, "SPACE          = stop")
+    screen.addstr(9, 0, "Q              = quit")
 
-    screen.addstr(0, 0, "Hold arrow keys to move. Release = stop")
-    screen.addstr(1, 0, "Q to quit")
+    pressed = set()
+    last_key_time = time.time()
 
     try:
         while True:
@@ -49,28 +73,58 @@ def main(screen):
                 last_key_time = now
 
                 if key == curses.KEY_UP:
-                    drive_direct(SPEED, SPEED)
-
+                    pressed.add("up")
                 elif key == curses.KEY_DOWN:
-                    drive_direct(-SPEED, -SPEED)
-
+                    pressed.add("down")
                 elif key == curses.KEY_LEFT:
-                    drive_direct(-TURN_SPEED, TURN_SPEED)
-
+                    pressed.add("left")
                 elif key == curses.KEY_RIGHT:
-                    drive_direct(TURN_SPEED, -TURN_SPEED)
-
+                    pressed.add("right")
+                elif key == ord(" "):
+                    pressed.clear()
                 elif key == ord("q") or key == ord("Q"):
                     break
 
-            # If no key pressed recently → STOP
-            if now - last_key_time > 0.15:
-                stop()
+            # Terminal cannot detect true key release.
+            # If no repeated key input arrives, assume released.
+            if now - last_key_time > 0.18:
+                pressed.clear()
 
-            time.sleep(0.02)
+            forward = 0
+            turn = 0
+
+            if "up" in pressed:
+                forward += MAX_SPEED
+            if "down" in pressed:
+                forward -= MAX_SPEED
+
+            if "left" in pressed:
+                turn -= MAX_SPEED
+            if "right" in pressed:
+                turn += MAX_SPEED
+
+            # Differential drive mixing
+            target_left = forward + turn
+            target_right = forward - turn
+
+            # Limit wheel speed
+            target_left = max(min(target_left, MAX_SPEED), -MAX_SPEED)
+            target_right = max(min(target_right, MAX_SPEED), -MAX_SPEED)
+
+            current_left = ramp(current_left, target_left)
+            current_right = ramp(current_right, target_right)
+
+            drive_direct(current_left, current_right)
+
+            screen.addstr(12, 0, " " * 50)
+            screen.addstr(12, 0, f"Target L/R: {target_left:4} {target_right:4}")
+            screen.addstr(13, 0, " " * 50)
+            screen.addstr(13, 0, f"Current L/R: {current_left:4} {current_right:4}")
+
+            time.sleep(LOOP_TIME)
 
     finally:
-        stop()
+        drive_direct(0, 0)
         ser.close()
 
 curses.wrapper(main)
