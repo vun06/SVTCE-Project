@@ -1,0 +1,70 @@
+import serial
+import time
+
+PORT = "/dev/ttyUSB0"
+BAUD = 57600
+
+ser = serial.Serial(PORT, BAUD, timeout=1)
+time.sleep(1)
+
+def signed_16(value):
+    value = int(value)
+    if value < 0:
+        value = 65536 + value
+    return [(value >> 8) & 255, value & 255]
+
+def drive_direct(left, right):
+    # Command 145: right wheel first, then left wheel
+    rb = signed_16(right)
+    lb = signed_16(left)
+    ser.write(bytes([145] + rb + lb))
+
+def stop():
+    drive_direct(0, 0)
+    time.sleep(0.2)
+
+def forward(speed, seconds):
+    drive_direct(speed, speed)
+    time.sleep(seconds)
+    stop()
+
+def backward(speed, seconds):
+    drive_direct(-speed, -speed)
+    time.sleep(seconds)
+    stop()
+
+def turn_left(speed, seconds):
+    drive_direct(-speed, speed)
+    time.sleep(seconds)
+    stop()
+
+def turn_right(speed, seconds):
+    drive_direct(speed, -speed)
+    time.sleep(seconds)
+    stop()
+
+# Start robot
+ser.write(bytes([128]))  # Start
+time.sleep(0.1)
+ser.write(bytes([132]))  # Full mode
+time.sleep(0.1)
+
+try:
+    # Adjust these times for your tape path
+    forward(150, 2.0)      # blue
+    turn_left(100, 0.75)   # turn to red
+
+    forward(150, 1.4)      # red
+    turn_right(100, 0.75)  # turn to yellow
+
+    forward(150, 1.2)      # yellow
+    turn_left(100, 0.75)   # turn to purple
+
+    forward(150, 1.4)      # purple
+    turn_right(100, 0.75)  # turn to green
+
+    forward(150, 1.5)      # green
+
+finally:
+    stop()
+    ser.close()
