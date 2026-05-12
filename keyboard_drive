@@ -1,0 +1,103 @@
+import serial
+import time
+import curses
+
+PORT = "/dev/ttyUSB0"   # try "/dev/ttyACM0" if USB0 does not work
+BAUD = 57600
+
+MAX_SPEED = 250
+START_SPEED = 120
+TURN_SPEED = 100
+
+ser = serial.Serial(PORT, BAUD, timeout=1)
+time.sleep(1)
+
+def signed_16(value):
+    value = int(max(min(value, 500), -500))
+    if value < 0:
+        value = 65536 + value
+    return [(value >> 8) & 255, value & 255]
+
+def drive_direct(left, right):
+    # iRobot OI command 145: right wheel first, then left wheel
+    rb = signed_16(right)
+    lb = signed_16(left)
+    ser.write(bytes([145] + rb + lb))
+
+def stop():
+    drive_direct(0, 0)
+
+def main(screen):
+    speed = START_SPEED
+
+    curses.curs_set(0)
+    screen.nodelay(True)
+    screen.keypad(True)
+
+    # Start robot
+    ser.write(bytes([128]))  # Start
+    time.sleep(0.1)
+    ser.write(bytes([132]))  # Full mode
+    time.sleep(0.1)
+
+    screen.addstr(0, 0, "iRobot Keyboard Drive")
+    screen.addstr(2, 0, "Arrow Up    = forward")
+    screen.addstr(3, 0, "Arrow Down  = backward")
+    screen.addstr(4, 0, "Arrow Left  = turn left")
+    screen.addstr(5, 0, "Arrow Right = turn right")
+    screen.addstr(6, 0, "Space       = stop")
+    screen.addstr(7, 0, "+ / -       = speed up / slow down")
+    screen.addstr(8, 0, "Q           = quit")
+
+    try:
+        while True:
+            key = screen.getch()
+
+            if key == curses.KEY_UP:
+                drive_direct(speed, speed)
+                status = "Forward"
+
+            elif key == curses.KEY_DOWN:
+                drive_direct(-speed, -speed)
+                status = "Backward"
+
+            elif key == curses.KEY_LEFT:
+                drive_direct(-TURN_SPEED, TURN_SPEED)
+                status = "Turn left"
+
+            elif key == curses.KEY_RIGHT:
+                drive_direct(TURN_SPEED, -TURN_SPEED)
+                status = "Turn right"
+
+            elif key == ord(" "):
+                stop()
+                status = "Stop"
+
+            elif key == ord("+") or key == ord("="):
+                speed = min(speed + 25, MAX_SPEED)
+                status = f"Speed increased: {speed}"
+
+            elif key == ord("-"):
+                speed = max(speed - 25, 50)
+                status = f"Speed decreased: {speed}"
+
+            elif key == ord("q") or key == ord("Q"):
+                stop()
+                break
+
+            else:
+                status = None
+
+            if status:
+                screen.addstr(10, 0, " " * 40)
+                screen.addstr(10, 0, f"Status: {status}")
+                screen.addstr(11, 0, " " * 40)
+                screen.addstr(11, 0, f"Current speed: {speed} mm/s")
+
+            time.sleep(0.03)
+
+    finally:
+        stop()
+        ser.close()
+
+curses.wrapper(main)
